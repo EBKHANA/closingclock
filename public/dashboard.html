@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard — ClosingClock</title>
+<style>
+  :root { --navy:#132a1f; --accent:#1f8a4c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,'Segoe UI',Helvetica,sans-serif; background:#f7f9f7; color:#1c2b22; }
+  header { background:var(--navy); color:#fff; padding:16px 32px; display:flex; justify-content:space-between; align-items:center; }
+  header .logo { font-weight:700; }
+  header .plan-badge { font-size:12px; background:#1e3a2a; padding:4px 10px; border-radius:20px; }
+  header a.logout { color:#cfe3d6; font-size:13px; text-decoration:none; margin-left:16px; }
+  .container { max-width:1000px; margin:32px auto; padding:0 20px; }
+  .upload-box { background:#fff; border:2px dashed #ccd8cf; border-radius:12px; padding:36px; text-align:center; margin-bottom:32px; }
+  .upload-box.dragover { border-color:var(--accent); background:#eaf7ee; }
+  .upload-box input { display:none; }
+  .upload-box label { cursor:pointer; color:var(--accent); font-weight:600; }
+  button.analyze-btn { background:var(--accent); color:#fff; border:none; padding:10px 22px; border-radius:8px; font-weight:600; cursor:pointer; margin-top:14px; }
+  button.analyze-btn:disabled { background:#aabfae; cursor:not-allowed; }
+  .tx-card { background:#fff; border:1px solid #e0e8e2; border-radius:10px; padding:18px 20px; margin-bottom:14px; }
+  .tx-card h4 { margin:0 0 6px; }
+  .tx-meta { color:#8a978c; font-size:13px; }
+  .deadline-row { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-top:1px solid #f0f3f0; font-size:13.5px; }
+  .deadline-row .tag { padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; }
+  .tag.pending { background:#fff4de; color:#a8710b; }
+  .tag.completed { background:#e3f6e8; color:#1e7d3a; }
+  .tag.missed { background:#fbe6e6; color:#b32424; }
+  .deadline-row button { border:none; background:#eef4ee; padding:4px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
+  #result { background:#fff; border-radius:12px; padding:26px; margin-top:24px; display:none; white-space:pre-wrap; font-size:13.5px; }
+  .status-msg { font-size:13px; color:#8a978c; margin-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">ClosingClock</div>
+  <div>
+    <span class="plan-badge" id="planBadge">loading…</span>
+    <a class="logout" href="#" id="logoutLink">Log out</a>
+  </div>
+</header>
+
+<div class="container">
+  <div class="upload-box" id="uploadBox">
+    <input type="file" id="fileInput" accept=".pdf,.txt">
+    <label for="fileInput">Click to upload a purchase contract (PDF or TXT)</label>
+    <p style="color:#8a978c; font-size:13px; margin:8px 0 0;">Drag and drop also works.</p>
+    <div><button class="analyze-btn" id="analyzeBtn" disabled>Extract deadlines</button></div>
+    <div class="status-msg" id="statusMsg"></div>
+  </div>
+
+  <div id="result"></div>
+
+  <h3>Active transactions</h3>
+  <div id="txList">Loading…</div>
+</div>
+
+<script>
+const token = localStorage.getItem('cc_token');
+if (!token) window.location.href = '/login.html';
+
+document.getElementById('logoutLink').addEventListener('click', () => {
+  localStorage.removeItem('cc_token');
+  window.location.href = '/login.html';
+});
+
+async function loadAccount() {
+  const res = await fetch('/api/account', { headers: { Authorization: 'Bearer ' + token } });
+  if (res.status === 401) { window.location.href = '/login.html'; return; }
+  const data = await res.json();
+  document.getElementById('planBadge').textContent =
+    `${data.account.plan.toUpperCase()} — ${data.account.active_transaction_count}/${data.account.active_transaction_cap} active`;
+}
+
+function daysUntilLabel(dateStr) {
+  const due = new Date(dateStr + 'T00:00:00');
+  const today = new Date(new Date().toISOString().slice(0,10) + 'T00:00:00');
+  const diff = Math.round((due - today) / 86400000);
+  if (diff < 0) return `${Math.abs(diff)}d overdue`;
+  if (diff === 0) return 'Due today';
+  return `${diff}d left`;
+}
+
+async function completeDeadline(id) {
+  await fetch(`/api/deadlines/${id}/complete`, { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  loadTransactions();
+}
+
+async function loadTransactions() {
+  const res = await fetch('/api/transactions', { headers: { Authorization: 'Bearer ' + token } });
+  const data = await res.json();
+  const listEl = document.getElementById('txList');
+  if (!data.transactions.length) { listEl.innerHTML = '<p style="color:#8a978c;">No transactions yet — upload a contract above.</p>'; return; }
+
+  listEl.innerHTML = data.transactions.map(t => `
+    <div class="tx-card">
+      <h4>${t.property_address || 'Unnamed property'}</h4>
+      <div class="tx-meta">${t.buyer_name || '—'} / ${t.seller_name || '—'} &nbsp;•&nbsp; ${t.contract_price ? '$' + Number(t.contract_price).toLocaleString() : '—'} &nbsp;•&nbsp; Status: ${t.status}</div>
+      ${t.deadlines.map(d => `
+        <div class="deadline-row">
+          <span>${d.label} — ${d.due_date} <span style="color:#8a978c;">(${daysUntilLabel(d.due_date)})</span></span>
+          <span>
+            <span class="tag ${d.status}">${d.status.toUpperCase()}</span>
+            ${d.status === 'pending' ? `<button onclick="completeDeadline(${d.id})">Mark complete</button>` : ''}
+          </span>
+        </div>
+      `).join('')}
+    </div>
+  `).join('');
+}
+
+let selectedFile = null;
+const fileInput = document.getElementById('fileInput');
+const analyzeBtn = document.getElementById('analyzeBtn');
+const uploadBox = document.getElementById('uploadBox');
+const statusMsg = document.getElementById('statusMsg');
+const resultEl = document.getElementById('result');
+
+fileInput.addEventListener('change', (e) => {
+  selectedFile = e.target.files[0];
+  analyzeBtn.disabled = !selectedFile;
+  statusMsg.textContent = selectedFile ? `Selected: ${selectedFile.name}` : '';
+});
+
+['dragover','dragleave','drop'].forEach(evt => {
+  uploadBox.addEventListener(evt, (e) => {
+    e.preventDefault();
+    uploadBox.classList.toggle('dragover', evt === 'dragover');
+    if (evt === 'drop') {
+      selectedFile = e.dataTransfer.files[0];
+      analyzeBtn.disabled = !selectedFile;
+      statusMsg.textContent = selectedFile ? `Selected: ${selectedFile.name}` : '';
+    }
+  });
+});
+
+analyzeBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+  analyzeBtn.disabled = true;
+  statusMsg.textContent = 'Extracting deadlines — this usually takes 20-60 seconds…';
+  resultEl.style.display = 'none';
+
+  const formData = new FormData();
+  formData.append('contract', selectedFile);
+
+  try {
+    const res = await fetch('/api/transactions/new', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Extraction failed');
+
+    const ex = data.extracted;
+    resultEl.style.display = 'block';
+    resultEl.innerHTML = `
+      <h3>${ex.property_address || 'Extraction result'}</h3>
+      <p>${ex.summary}</p>
+      <p><strong>Buyer:</strong> ${ex.buyer_name || '—'} &nbsp; <strong>Seller:</strong> ${ex.seller_name || '—'} &nbsp; <strong>Price:</strong> ${ex.contract_price ? '$' + Number(ex.contract_price).toLocaleString() : '—'}</p>
+      <p><strong>Deadlines extracted:</strong> ${ex.deadlines.map(d => `${d.label} (${d.due_date})`).join('; ')}</p>
+      ${ex.missing_info_flags.length ? `<p><strong>Flagged for manual review:</strong> ${ex.missing_info_flags.join('; ')}</p>` : ''}
+    `;
+    statusMsg.textContent = '';
+    fileInput.value = '';
+    selectedFile = null;
+    analyzeBtn.disabled = true;
+    loadAccount();
+    loadTransactions();
+  } catch (err) {
+    statusMsg.textContent = 'Error: ' + err.message;
+    analyzeBtn.disabled = false;
+  }
+});
+
+loadAccount();
+loadTransactions();
+</script>
+</body>
+</html>

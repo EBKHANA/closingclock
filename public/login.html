@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Log in — ClosingClock</title>
+<style>
+  body { font-family:-apple-system,'Segoe UI',Helvetica,sans-serif; background:#f7f9f7; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }
+  .card { background:#fff; border:1px solid #e0e8e2; border-radius:12px; padding:36px; width:380px; }
+  h1 { font-size:22px; margin-top:0; }
+  label { font-size:13px; color:#5a6a5e; display:block; margin:14px 0 6px; }
+  input { width:100%; padding:10px 12px; border:1px solid #ccd8cf; border-radius:6px; font-size:14px; }
+  button { width:100%; margin-top:22px; padding:12px; background:#1f8a4c; color:#fff; border:none; border-radius:8px; font-weight:600; font-size:15px; cursor:pointer; }
+  .error { color:#c0392b; font-size:13px; margin-top:10px; display:none; }
+  a { color:#1f8a4c; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Log in</h1>
+  <form id="loginForm">
+    <label>Email</label>
+    <input type="email" id="email" required>
+    <label>Password</label>
+    <input type="password" id="password" required>
+    <button type="submit">Log in</button>
+    <div class="error" id="error"></div>
+  </form>
+  <p style="margin-top:18px; font-size:13px;">No account? <a href="/signup.html">Start a free trial</a></p>
+</div>
+<script>
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('error');
+  errorEl.style.display = 'none';
+  const body = { email: document.getElementById('email').value, password: document.getElementById('password').value };
+  try {
+    const res = await fetch('/api/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Login failed');
+    localStorage.setItem('cc_token', data.token);
+    window.location.href = '/dashboard.html';
+  } catch (err) {
+    errorEl.textContent = err.message;
+    errorEl.style.display = 'block';
+  }
+});
+</script>
+</body>
+</html>
